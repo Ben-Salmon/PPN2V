@@ -12,7 +12,7 @@ name = "ppn2v"
 version = "0.1.0"
 description = "Fully Unsupervised Probabilistic Noise2Void"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 license = { text = "BSD-3-Clause" }
 authors = [
     { name = "Mangal Prakash"},
@@ -34,12 +34,29 @@ classifiers = [
 # add your package dependencies here
 dependencies = [
     "tifffile",
-    "numpy<1.24.0",
+    "numpy",
     "matplotlib",
-    "scipy"
+    "scipy",
+    "torch",
+    "torchvision",
+    "pyyaml",
 ]
+
+[dependency-groups]
+dev = ["pytest"]
 
 
 [project.urls]
 homepage = "https://github.com/juglab/PPN2V.git"
 repository = "https://github.com/juglab/PPN2V.git"
+
+# CUDA 12.6 builds of torch on Linux, which still support the cluster's V100s (compute capability 7.0),
+# as in DiscretisedCOSDD
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]

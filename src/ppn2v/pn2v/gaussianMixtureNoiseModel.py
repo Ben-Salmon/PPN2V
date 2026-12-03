@@ -69,7 +69,7 @@ class GaussianMixtureNoiseModel:
             self.max_signal=params['max_signal'][0]
             self.weight=torch.Tensor(params['trained_weight'])
             self.device=kwargs.get('device')
-            self.min_sigma=np.asscalar(params['min_sigma'])
+            self.min_sigma=np.asarray(params['min_sigma']).item()
             self.n_gaussian=self.weight.shape[0]//3
             self.n_coeff=self.weight.shape[1]
             self.tol=torch.Tensor([1e-10]).to(self.device)
@@ -143,6 +143,18 @@ class GaussianMixtureNoiseModel:
             p+=self.normalDens(observations, gaussianParameters[gaussian],
                                gaussianParameters[self.n_gaussian+gaussian])*gaussianParameters[2*self.n_gaussian+gaussian]
         return p+self.tol
+
+    def log_likelihood(self, observations, signals, min_bound=None, max_bound=None, dequantise=False):
+        """Log of `likelihood`, so this noise model can be used where log-likelihoods are expected.
+        The bounds and `dequantise` are ignored."""
+        return torch.log(self.likelihood(observations, signals))
+
+    def save(self, path):
+        """Saves the current weights in the format `params` loads."""
+        np.savez(path, trained_weight=self.weight.cpu().detach().numpy(),
+                 min_signal=np.atleast_1d(torch.as_tensor(self.min_signal).cpu().numpy()),
+                 max_signal=np.atleast_1d(torch.as_tensor(self.max_signal).cpu().numpy()),
+                 min_sigma=self.min_sigma)
     
     def getGaussianParameters(self, signals):
         """Returns the noise model for given signals

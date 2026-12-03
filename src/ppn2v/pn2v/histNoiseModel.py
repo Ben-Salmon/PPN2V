@@ -119,6 +119,13 @@ class NoiseModel:
         return self.fullHist[signal_,obs_]*(1.0-fact) + self.fullHist[torch.clamp((signal_+1).long(),0,self.bins.long()),obs_]*(fact)
 
 
+    def log_likelihood(self, obs, signal, min_bound=None, max_bound=None, dequantise=False):
+        '''
+        Log of `likelihood`, so this noise model can be used where log-likelihoods are expected.
+        The bounds and `dequantise` are ignored.
+        '''
+        return torch.log(self.likelihood(obs, signal))
+
     def getIndexObsFloat(self, x):
         return torch.clamp(self.bins*(x-self.minv)/(self.maxv-self.minv),min=0.0,max=self.bins-1-1e-3)
 

@@ -17,7 +17,7 @@ def imgToTensor(img):
     '''
     Convert a 2D single channel image to a pytorch tensor.
     '''
-    img.shape=(img.shape[0],img.shape[1],1)
+    img=img.reshape(img.shape[0],img.shape[1],1)
     imgOut = torchvision.transforms.functional.to_tensor(img.astype(np.float32))
     return imgOut
     

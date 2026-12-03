@@ -16,7 +16,7 @@ def getStratifiedCoords2D(numPix, shape):
     '''
     Produce a list of approx. 'numPix' random coordinate, sampled from 'shape' using startified sampling.
     '''
-    box_size = np.round(np.sqrt(shape[0] * shape[1] / numPix)).astype(np.int)
+    box_size = int(np.round(np.sqrt(shape[0] * shape[1] / numPix)))
     coords = []
     box_count_y = int(np.ceil(shape[0] / box_size))
     box_count_x = int(np.ceil(shape[1] / box_size))
@@ -31,15 +31,16 @@ def getStratifiedCoords2D(numPix, shape):
     return coords
 
 
-def randomCropFRI(data, size, numPix, supervised=False, counter=None, augment=True):
+def randomCropFRI(data, size, numPix, supervised=False, counter=None, augment=True, bounds=None, structSpan=0):
     '''
     Crop a patch from the next image in the dataset.
     The patches are augmented by randomly deciding to mirror them and/or rotating them by multiples of 90 degrees.
     
     Parameters
     ----------
-    data: numpy array
-        your dataset, should be a stack of 2D images, i.e. a 3D numpy array
+    data: numpy array or list
+        your dataset, should be a stack of 2D images, i.e. a 3D numpy array,
+        or a list of 2D images, which can have different shapes
     size: int
         witdth and height of the patch
     numPix: int
@@ -52,6 +53,11 @@ def randomCropFRI(data, size, numPix, supervised=False, counter=None, augment=Tr
         If not set, a random image will be used.
     augment: bool
         should the patches be randomy flipped and rotated?
+    bounds (optional): numpy array
+        [n_images, 2] array of the (min, max) intensity bounds of each image in 'data'.
+        It is shuffled along with 'data'.
+    structSpan: int
+        Width of the Structured N2V row mask, see 'randomCrop'.
     
     Returns
     ----------
@@ -65,14 +71,21 @@ def randomCropFRI(data, size, numPix, supervised=False, counter=None, augment=Tr
     counter: int
         The updated counter parameter, it is increased by one.
         When the counter reaches the end of the dataset, it is reset to zero and the dataset is shuffled.
+    imgBounds: numpy array or None
+        The (min, max) bounds of the image the patch was cropped from, if 'bounds' was given.
     '''
     
     if counter is None:
-        index=np.random.randint(0, data.shape[0])
+        index=np.random.randint(0, len(data))
     else:
-        if counter>=data.shape[0]:
+        if counter>=len(data):
             counter=0
+            # Shuffle the bounds with the same permutation as the data
+            state=np.random.get_state()
             np.random.shuffle(data)
+            if bounds is not None:
+                np.random.set_state(state)
+                np.random.shuffle(bounds)
         index=counter
         counter+=1
 
@@ -88,11 +101,13 @@ def randomCropFRI(data, size, numPix, supervised=False, counter=None, augment=Tr
     imgOut, imgOutC, mask = randomCrop(img, size, numPix,
                                       imgClean=imgClean,
                                       augment=augment,
-                                      manipulate = manipulate )
+                                      manipulate = manipulate,
+                                      structSpan = structSpan )
     
-    return imgOut, imgOutC, mask, counter
+    imgBounds = None if bounds is None else bounds[index]
+    return imgOut, imgOutC, mask, counter, imgBounds
 
-def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
+def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True, structSpan=0):
     '''
     Cuts out a random crop from an image.
     Manipulates pixels in the image (N2V style) and produces the corresponding mask of manipulated pixels.
@@ -111,6 +126,12 @@ def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
         If it is not provided the function will use the image from 'data' N2V style
     augment: bool
         should the patches be randomy flipped and rotated?
+    structSpan: int
+        Width of the Structured N2V row mask. If > 1, the pixels within structSpan//2 of each
+        manipulated pixel along its row (axis 1) are replaced with values drawn uniformly
+        between the patch's minimum and maximum, as in CAREamics. The value replacing the
+        manipulated pixel is never taken from these pixels.
+        The mask is applied before augmentation, so it stays aligned with the rows of 'img'.
         
     Returns
     ----------    
@@ -129,8 +150,9 @@ def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
     x = np.random.randint(0, img.shape[1] - size + 1)
     y = np.random.randint(0, img.shape[0] - size + 1)
 
-    imgOut = img[y:y+size, x:x+size].copy()
-    imgOutC= imgClean[y:y+size, x:x+size].copy()
+    # float32, so integer data can hold the Structured N2V mask's random values
+    imgOut = img[y:y+size, x:x+size].astype(np.float32)
+    imgOutC= imgClean[y:y+size, x:x+size].astype(np.float32)
     
     maxA=imgOut.shape[1]-1
     maxB=imgOut.shape[0]-1
@@ -138,6 +160,9 @@ def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
     if manipulate:
         mask=np.zeros(imgOut.shape)
         hotPixels=getStratifiedCoords2D(numPix,imgOut.shape)
+        # Replacements are drawn from the unmanipulated patch, so a pixel can't receive a value
+        # that another manipulated pixel took from within its Structured N2V mask
+        imgIn=imgOut.copy()
         for p in hotPixels:
             a,b=p[1],p[0]
 
@@ -145,16 +170,28 @@ def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
             roiMaxA=min(a+3,maxA)
             roiMinB=max(b-2,0)
             roiMaxB=min(b+3,maxB)
-            roi=imgOut[roiMinB:roiMaxB,roiMinA:roiMaxA]
-            a_ = 2
-            b_ = 2
-            while a_==2 and b_==2:
+            roi=imgIn[roiMinB:roiMaxB,roiMinA:roiMaxA]
+            # Position of the manipulated pixel in the roi, which is cut off at the patch's borders
+            a_c = a-roiMinA
+            b_c = b-roiMinB
+            a_ = a_c
+            b_ = b_c
+            # Don't replace the pixel with itself, or with a pixel the Structured N2V mask covers
+            while b_==b_c and abs(a_-a_c)<=structSpan//2:
                 a_ = np.random.randint(0, roi.shape[1] )
                 b_ = np.random.randint(0, roi.shape[0] )
 
             repl=roi[b_,a_]
             imgOut[b,a]=repl
             mask[b,a]=1.0
+
+        if structSpan > 1:
+            patchMin, patchMax = imgOut.min(), imgOut.max()
+            for p in hotPixels:
+                a,b=p[1],p[0]
+                for d in range(-(structSpan//2), structSpan//2+1):
+                    if d != 0 and 0 <= a+d < imgOut.shape[1]:
+                        imgOut[b,a+d]=np.random.uniform(patchMin, patchMax)
     else:
         mask=np.ones(imgOut.shape)
 
@@ -172,7 +209,7 @@ def randomCrop(img, size, numPix, imgClean=None, augment=True, manipulate=True):
     return imgOut, imgOutC, mask
 
 
-def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augment=True, supervised=True):
+def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augment=True, supervised=True, bounds=None, structSpan=0):
     '''
     This function will assemble a minibatch and process it using the a network.
     
@@ -192,6 +229,10 @@ def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augm
         The number of pixels that is to be manipulated/masked N2V style.
     augment: bool
         should the patches be randomy flipped and rotated?
+    bounds (optional): numpy array
+        [n_images, 2] array of the (min, max) intensity bounds of each image.
+    structSpan: int
+        Width of the Structured N2V row mask, see 'randomCrop'.
     Returns
     ----------
     samples: pytorch tensor
@@ -202,6 +243,8 @@ def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augm
     masks: pytorch tensor
         A tensor marking which pixels have been manipulated (value 1) and which not (value 0).
         In N2V or PN2V only these pixels should be used to calculate gradients.
+    patchBounds: pytorch tensor or None
+        [bs, 2] tensor of the (min, max) bounds of each patch's image, if 'bounds' was given.
     dataCounter: int
         The updated counter parameter, it is increased by one.
         When the counter reaches the end of the dataset, it is reset to zero and the dataset is shuffled.
@@ -211,22 +254,29 @@ def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augm
     inputs= torch.zeros(bs,1,size,size)
     labels= torch.zeros(bs,size,size)
     masks= torch.zeros(bs,size,size)
+    patchBounds= None if bounds is None else torch.zeros(bs,2)
    
 
     # Assemble mini batch
     for j in range(bs):
-        im,l,m, dataCounter=randomCropFRI(my_train_data,
+        im,l,m, dataCounter, b=randomCropFRI(my_train_data,
                                           size,
                                           numPix,
                                           counter=dataCounter,
                                           augment=augment,
-                                          supervised=supervised)
+                                          supervised=supervised,
+                                          bounds=bounds,
+                                          structSpan=structSpan)
         inputs[j,:,:,:]=utils.imgToTensor(im)
         labels[j,:,:]=utils.imgToTensor(l)
         masks[j,:,:]=utils.imgToTensor(m)
+        if b is not None:
+            patchBounds[j]=torch.from_numpy(np.asarray(b, dtype=np.float32))
 
     # Move to GPU
     inputs_raw, labels, masks= inputs.to(device), labels.to(device), masks.to(device)
+    if patchBounds is not None:
+        patchBounds = patchBounds.to(device)
 
     # Move normalization parameter to GPU
     stdTorch=torch.Tensor(np.array(net.std)).to(device)
@@ -239,7 +289,7 @@ def trainingPred(my_train_data, net, dataCounter, size, bs, numPix, device, augm
     # Denormalize
     samples = utils.denormalize(samples, meanTorch, stdTorch)
     
-    return samples, labels, masks, dataCounter
+    return samples, labels, masks, patchBounds, dataCounter
 
 def lossFunctionN2V(samples, labels, masks):
     '''
@@ -252,23 +302,33 @@ def lossFunctionN2V(samples, labels, masks):
     loss= torch.sum( errors *masks  ) /torch.sum(masks)
     return loss
 
-def lossFunctionPN2V(samples, labels, masks, noiseModel):
+def lossFunctionPN2V(samples, labels, masks, noiseModel, bounds=None):
     '''
     The loss function as described in Eq. 7 of the paper.
+    Computed in log space, and only at the masked pixels.
     '''
-    
+    masked = masks.bool()
+    samples = samples[:, masked]
+    labels = labels[masked]
+    if bounds is not None:
+        # [bs, 2] -> the bounds of each masked pixel
+        minBound = bounds[:, 0, None, None].expand(masks.shape)[masked]
+        maxBound = bounds[:, 1, None, None].expand(masks.shape)[masked]
+    else:
+        minBound = maxBound = None
 
-    likelihoods=noiseModel.likelihood(labels,samples)
-    likelihoods_avg=torch.log(torch.mean(likelihoods,dim=0,keepdim=True)[0,...] )
+    logLikelihoods=noiseModel.log_likelihood(labels, samples, minBound, maxBound, dequantise=True)
+    # log of the likelihood averaged over samples
+    logLikelihoodsAvg=torch.logsumexp(logLikelihoods, dim=0) - np.log(samples.shape[0])
 
     # Average over pixels and batch
-    loss= -torch.sum( likelihoods_avg *masks  ) /torch.sum(masks)
+    loss= -torch.mean(logLikelihoodsAvg)
     return loss
 
 
-def lossFunction(samples, labels, masks, noiseModel, pn2v, std=None):
+def lossFunction(samples, labels, masks, noiseModel, pn2v, std=None, bounds=None):
     if pn2v:
-        return lossFunctionPN2V(samples, labels, masks, noiseModel)
+        return lossFunctionPN2V(samples, labels, masks, noiseModel, bounds)
     else:
         return lossFunctionN2V(samples, labels, masks)/(std**2)
 
@@ -281,7 +341,9 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
                  numMaskedPixels=100*100/32.0, 
                  virtualBatchSize=20, valSize=20,
                  augment=True,
-                 supervised=False
+                 supervised=False,
+                 trainBounds=None, valBounds=None,
+                 structSpan=0
                  ):
     '''
     Train a network using PN2V
@@ -291,10 +353,11 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
     net: 
         The network we want to train.
         The number of output channels determines the number of samples that are predicted.
-    trainData: numpy array
-        Our training data. A 3D array that is interpreted as a stack of 2D images.
-    valData: numpy array
-        Our validation data. A 3D array that is interpreted as a stack of 2D images.
+    trainData: numpy array or list
+        Our training data. A 3D array that is interpreted as a stack of 2D images,
+        or a list of 2D images, which can have different shapes.
+    valData: numpy array or list
+        Our validation data, like 'trainData'.
     noiseModel: NoiseModel
         The noise model we will use during training.
     postfix: string
@@ -321,6 +384,11 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
         The number of validation patches processed after each epoch.
     augment: bool
         should the patches be randomy flipped and rotated? 
+    trainBounds, valBounds (optional): numpy array
+        [n_images, 2] arrays of the (min, max) intensity bounds of each image in 'trainData' and 'valData',
+        for noise models that need them.
+    structSpan: int
+        Width of the Structured N2V row mask, see 'randomCrop'. 0 for N2V masking.
     
         
     Returns
@@ -333,14 +401,16 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
         
     # Calculate mean and std of data.
     # Everything that is processed by the net will be normalized and denormalized using these numbers.
-    combined=np.concatenate((trainData,valData))
-    net.mean=np.mean(combined)
-    net.std=np.std(combined)
+    # One image at a time, rather than concatenating, which would copy the data
+    images=[*trainData, *valData]
+    n=sum(im.size for im in images)
+    net.mean=sum(np.sum(im,dtype=np.float64) for im in images)/n
+    net.std=np.sqrt(sum(np.sum((im.astype(np.float64)-net.mean)**2) for im in images)/n)
     
     net.to(device)
     
     optimizer = optim.Adam(net.parameters(), lr=learningRate)
-    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min', patience=10, factor=0.5, verbose=True)
+    scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min', patience=10, factor=0.5)
 
     running_loss = 0.0
     stepCounter=0
@@ -361,7 +431,7 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
 
         # Loop over our virtual batch
         for a in range (virtualBatchSize):
-            outputs, labels, masks, dataCounter = trainingPred(trainData,
+            outputs, labels, masks, bounds, dataCounter = trainingPred(trainData,
                                                                net,
                                                                dataCounter,
                                                                patchSize, 
@@ -369,8 +439,10 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
                                                                numMaskedPixels,
                                                                device,
                                                                augment = augment,
-                                                               supervised = supervised)
-            loss=lossFunction(outputs, labels, masks, noiseModel, pn2v, net.std)
+                                                               supervised = supervised,
+                                                               bounds = trainBounds,
+                                                               structSpan = structSpan)
+            loss=lossFunction(outputs, labels, masks, noiseModel, pn2v, net.std, bounds)
             loss.backward()
             running_loss += loss.item()
             losses.append(loss.item())
@@ -401,7 +473,7 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
             net.train(False)
             losses=[]
             for i in range(valSize):
-                outputs, labels, masks, valCounter = trainingPred(valData,
+                outputs, labels, masks, bounds, valCounter = trainingPred(valData,
                                                                   net,
                                                                   valCounter,
                                                                   patchSize, 
@@ -409,8 +481,10 @@ def trainNetwork(net, trainData, valData, noiseModel, postfix, device,
                                                                   numMaskedPixels,
                                                                   device,
                                                                   augment = augment,
-                                                                  supervised = supervised)
-                loss=lossFunction(outputs, labels, masks, noiseModel, pn2v, net.std)
+                                                                  supervised = supervised,
+                                                                  bounds = valBounds,
+                                                                  structSpan = structSpan)
+                loss=lossFunction(outputs, labels, masks, noiseModel, pn2v, net.std, bounds)
                 losses.append(loss.item())
             net.train(True)
             avgValLoss=np.mean(losses)

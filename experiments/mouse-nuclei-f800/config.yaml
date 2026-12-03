@@ -1,0 +1,50 @@
+# Mouse skull nuclei (PPN2V's own dataset), quantised as x_coarse = round(x / 800) by
+# ../data/mouse_nuclei/quantise_images.py, as for COSDD in the paper's Table 2.
+# Ground truth is the average of the quantised images, all of which show the same static sample.
+# Paths are relative to the repository root
+output-dir: "results/mouse-nuclei/f800"
+seed: 0
+struct-span: 0  # Unstructured noise
+evaluate-prior: true  # Also save and measure PN2V's prior means
+scale-variant-psnr: true  # Also measure plain PSNR, as in the paper's Table 2
+data:
+  train-dirs: "../data/mouse_nuclei/quantised_images/f800"
+  val-fraction: 0.1
+  test-dir: "../data/mouse_nuclei/quantised_images/f800"
+  gt-dir: "../data/mouse_nuclei/quantised_images/f800/high_snr"
+  intensity-bounds: [0, 82]  # The 16-bit range divided by Q. Nothing is clipped, so the observed min and max aren't limits of the data
+# Hyperparameters from the PPN2V paper and its example notebooks (examples/*/{N2V,PN2V}/*.ipynb)
+n2v:
+  depth: 3
+  epochs: 200
+  steps-per-epoch: 10
+  batch-size: 1
+  virtual-batch-size: 20
+  learning-rate: 0.001
+  patch-size: 100
+  predict-patch-size: 256
+  predict-overlap: 48
+  bootstrap-images: 180  # All the training images, whose N2V predictions are the pseudo ground truth
+noise-model:
+  init: residuals  # Components start spread over the noise (ParametricNoiseModel.initialiseFromResiduals), as for the real data. Not used by orig
+  components: 3  # PPN2V's default. 1 for the other datasets, where the continuous Gaussian collapsed onto the clipped value with 3
+  coefficients: 2
+  learning-rate: 0.1
+  batch-size: 25000
+  iterations: 20000  # PPN2V used 4000, but the continuous Gaussian had not converged after 4000 on Soma and two-p
+  lower-clip: 0.5
+  upper-clip: 99.5
+  min-sigma: 7.8125e-05  # orig only: PPN2V's 50 for the unquantised data, divided by Q^2 as the intensities are divided by Q
+pn2v:
+  samples: 800
+  depth: 3
+  epochs: 200
+  steps-per-epoch: 5
+  batch-size: 1
+  virtual-batch-size: 20
+  learning-rate: 0.001
+  patch-size: 100
+  predict-patch-size: 128
+  predict-overlap: 48
+  predict-batch-size: 4  # Tiles denoised at once; the results don't depend on it. About 1-4 GB of GPU memory per tile
+  max-images: null  # 2D test images to denoise and measure, from the start (stacks: first frames; volumes: whole ones). null for all

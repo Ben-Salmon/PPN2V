@@ -1,0 +1,44 @@
+# Paths are relative to the repository root
+output-dir: "results/soma"
+seed: 0
+struct-span: 3  # Row mask three pixels wide, as SN2V in the paper
+evaluate-prior: true  # Also save and measure PN2V's prior means: at this noise level the MMSE estimates are fragile
+data:
+  train-dirs: "../data/soma_9/lowSNR"
+  val-fraction: 0.1
+  test-dir: "../data/soma_9/lowSNR"
+  gt-dir: "../data/soma_9/highSNR"
+# Hyperparameters from the PPN2V paper and its example notebooks (examples/*/{N2V,PN2V}/*.ipynb)
+n2v:
+  depth: 3
+  epochs: 200
+  steps-per-epoch: 10
+  batch-size: 1
+  virtual-batch-size: 20
+  learning-rate: 0.001
+  patch-size: 100
+  predict-patch-size: 256
+  predict-overlap: 48
+  bootstrap-images: 500  # Training images whose N2V predictions are the pseudo ground truth
+noise-model:
+  init: residuals  # Components start spread over the noise (ParametricNoiseModel.initialiseFromResiduals). With PPN2V's random start, the mixture collapsed onto one symmetric component on dendrite. Not used by orig
+  components: 3  # PPN2V used 3, but with 3 the continuous Gaussian collapsed onto the clipped value on two-p. PPN2V tested 1 in its Table 2
+  coefficients: 2
+  learning-rate: 0.1
+  batch-size: 25000
+  iterations: 20000  # PPN2V used 4000, but the continuous Gaussian had not converged after 4000 on Soma and two-p
+  lower-clip: 0.5
+  upper-clip: 99.5
+  min-sigma: 50  # orig only
+pn2v:
+  samples: 800
+  depth: 3
+  epochs: 200
+  steps-per-epoch: 5
+  batch-size: 1
+  virtual-batch-size: 20
+  learning-rate: 0.001
+  patch-size: 100
+  predict-patch-size: 128
+  predict-overlap: 48
+  predict-batch-size: 4  # Tiles denoised at once; the results don't depend on it. About 1-4 GB of GPU memory per tile
