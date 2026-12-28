@@ -2,7 +2,7 @@
 # Submit from the repo root, naming the dataset and the variants (default: all six):
 #   sbatch experiments/train.sh dendrite
 #   for m in cg cl dqg dql dg dl orig; do sbatch experiments/train.sh soma $m; done  # a job each
-#   sbatch --dependency=afterok:<n2v job id> experiments/train.sh two-p-black dl
+
 set -euo pipefail
 export PYTHONUNBUFFERED=1  # So the log shows progress as it happens, not when Python's buffer fills
 dataset=$1
