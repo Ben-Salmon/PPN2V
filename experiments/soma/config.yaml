@@ -4,10 +4,10 @@ seed: 0
 struct-span: 3  # Row mask three pixels wide, as SN2V in the paper
 evaluate-prior: true  # Also save and measure PN2V's prior means: at this noise level the MMSE estimates are fragile
 data:
-  train-dirs: "../data/soma_9/lowSNR"
+  train-dirs: "../data/soma/lowSNR"
   val-fraction: 0.1
-  test-dir: "../data/soma_9/lowSNR"
-  gt-dir: "../data/soma_9/highSNR"
+  test-dir: "../data/soma/lowSNR"
+  gt-dir: "../data/soma/highSNR"
 # Hyperparameters from the PPN2V paper and its example notebooks (examples/*/{N2V,PN2V}/*.ipynb)
 n2v:
   depth: 3

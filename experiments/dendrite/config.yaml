@@ -4,10 +4,10 @@ seed: 0
 struct-span: 0  # Noise is unstructured after stride-2 subsampling
 evaluate-prior: true  # Also save and measure PN2V's prior means: at this noise level the MMSE estimates are fragile
 data:
-  train-dirs: "../data/dendrite_11/lowSNR"
+  train-dirs: "../data/dendrite/lowSNR"
   val-fraction: 0.1
-  test-dir: "../data/dendrite_11/lowSNR"
-  gt-dir: "../data/dendrite_11/highSNR"
+  test-dir: "../data/dendrite/lowSNR"
+  gt-dir: "../data/dendrite/highSNR"
 # Hyperparameters from the PPN2V paper and its example notebooks (examples/*/{N2V,PN2V}/*.ipynb)
 n2v:
   depth: 3
